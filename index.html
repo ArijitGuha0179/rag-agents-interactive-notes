@@ -380,24 +380,75 @@ def binary(vecs):                      # 1 bit per dimension: 32x smaller than f
     <tr><td><b>Late chunking</b></td><td>run the long-context embedder over the whole doc, then average token vectors per chunk</td><td>each chunk vector “knows” the rest of the doc (pronouns, headings)</td><td>needs a long-context embedder; more compute</td></tr>
     <tr><td><b>Contextual retrieval</b></td><td>an LLM writes 50–100 words placing each chunk in its document; prepend before embedding (and BM25)</td><td>big recall gains reported by Anthropic (fewer failed retrievals)</td><td>one LLM call per chunk at index time (prompt caching makes it affordable)</td></tr>
   </table>
-  <div class="diagram"><svg viewBox="0 0 900 250" role="img" aria-label="Normal chunking vs late chunking vs contextual retrieval">
-    <text class="dg-t" x="20" y="26" font-weight="700">normal</text>
-    <rect x="110" y="10" width="150" height="30" rx="6" class="dg-box"/><text class="dg-s" x="185" y="30" text-anchor="middle">chunk 2 text only</text>
-    <line x1="262" y1="25" x2="335" y2="25" class="dg-a"/><rect x="340" y="10" width="120" height="30" rx="6" class="dg-soft"/><text class="dg-s" x="400" y="30" text-anchor="middle">embedder</text>
-    <line x1="462" y1="25" x2="535" y2="25" class="dg-a"/><text class="dg-s" x="545" y="30">vector knows nothing about “it” = Dr. Nair</text>
+  <h4 id="idx-chunk-context">Normal vs late chunking vs contextual retrieval, with one example</h4>
+  <p><b>The problem all three address:</b> once a document is cut, each chunk is embedded <i>alone</i>. A chunk that says “She sees patients Mon–Wed” loses who “she” is, which department this is, and which hospital. The words are still there, but the meaning that came from the surrounding text is gone. Follow one question through all three methods:</p>
+  <div class="box key"><span class="bt">Running example</span>
+    Page <b>“Cardiology OPD timings”</b> is cut into two chunks.<br>
+    <b>Chunk 1:</b> “Dr. Anita Nair heads the Cardiology department.”<br>
+    <b>Chunk 2:</b> “She sees patients Monday to Wednesday, 10 am–1 pm, in Room 204.”<br>
+    <b>Question:</b> “When does Dr. Nair see patients?” The answer is in chunk 2, but chunk 2 never says “Nair”.</div>
+  <div class="diagram"><svg viewBox="0 0 900 400" role="img" aria-label="What chunk 2's vector knows under normal chunking, late chunking and contextual retrieval">
+    <text class="dg-t" x="130" y="22" font-weight="700">what goes into the embedder for chunk 2</text>
+    <text class="dg-t" x="520" y="22" font-weight="700">what chunk 2’s vector knows</text>
+    <text class="dg-t" x="790" y="22" font-weight="700">finds it?</text>
 
-    <text class="dg-t" x="20" y="106" font-weight="700">late</text>
-    <rect x="110" y="88" width="330" height="30" rx="6" class="dg-box"/><text class="dg-s" x="275" y="108" text-anchor="middle">whole document → long-context embedder</text>
-    <line x1="442" y1="103" x2="515" y2="103" class="dg-a"/><rect x="520" y="88" width="170" height="30" rx="6" class="dg-hl2"/><text class="dg-s" x="605" y="108" text-anchor="middle">token vectors (in context)</text>
-    <line x1="692" y1="103" x2="745" y2="103" class="dg-a"/><text class="dg-s" x="752" y="100">mean-pool per</text><text class="dg-s" x="752" y="114">chunk span</text>
+    <text class="dg-t" x="20" y="80" font-weight="700">1 · normal</text>
+    <rect x="130" y="50" width="360" height="56" rx="8" class="dg-box"/>
+    <text class="dg-s" x="145" y="74">“She sees patients Monday to</text><text class="dg-s" x="145" y="93">Wednesday, 10 am–1 pm, in Room 204.”</text>
+    <line x1="492" y1="78" x2="512" y2="78" class="dg-a" marker-end="url(#qa)"/>
+    <text class="dg-s" x="520" y="74">“someone sees patients Mon–Wed”</text><text class="dg-s" x="520" y="93">no Nair, no Cardiology</text>
+    <text class="dg-s" x="790" y="74">vector: weak</text><text class="dg-s" x="790" y="93">BM25: no “Nair”</text>
 
-    <text class="dg-t" x="20" y="186" font-weight="700">contextual</text>
-    <rect x="110" y="168" width="150" height="30" rx="6" class="dg-box"/><text class="dg-s" x="185" y="188" text-anchor="middle">chunk + whole doc</text>
-    <line x1="262" y1="183" x2="315" y2="183" class="dg-a"/><rect x="320" y="168" width="90" height="30" rx="6" class="dg-hl"/><text class="dg-s" x="365" y="188" text-anchor="middle">LLM</text>
-    <line x1="412" y1="183" x2="465" y2="183" class="dg-a"/><rect x="470" y="168" width="230" height="30" rx="6" class="dg-hl2"/><text class="dg-s" x="585" y="188" text-anchor="middle">“From Cardiology timings: …” + chunk</text>
-    <line x1="702" y1="183" x2="755" y2="183" class="dg-a"/><text class="dg-s" x="762" y="188">embed + BM25</text>
-    <text class="dg-s" x="450" y="236" text-anchor="middle">Late chunking adds context inside the embedder (no LLM); contextual retrieval adds it as text (one LLM call per chunk, works with any embedder and with BM25).</text>
+    <text class="dg-t" x="20" y="185" font-weight="700">2 · late</text>
+    <rect x="130" y="140" width="360" height="90" rx="8" class="dg-box"/>
+    <text class="dg-s" x="145" y="162">the WHOLE page, read in one pass:</text>
+    <text class="dg-s" x="145" y="184">“Dr. Anita Nair heads the Cardiology …</text>
+    <rect x="140" y="194" width="340" height="26" rx="5" class="dg-hl2"/>
+    <text class="dg-s" x="150" y="212">She sees patients Mon–Wed …”  ← chunk 2’s span</text>
+    <line x1="492" y1="185" x2="512" y2="185" class="dg-a" marker-end="url(#qa)"/>
+    <text class="dg-s" x="520" y="170">average of chunk 2’s token vectors;</text><text class="dg-s" x="520" y="189">“She” already attended to</text><text class="dg-s" x="520" y="208">“Dr. Anita Nair” inside the model</text>
+    <text class="dg-s" x="790" y="178">vector: strong</text><text class="dg-s" x="790" y="197">BM25: no “Nair”</text>
+
+    <text class="dg-t" x="20" y="300" font-weight="700">3 · contextual</text>
+    <rect x="130" y="262" width="360" height="76" rx="8" class="dg-box"/>
+    <rect x="140" y="270" width="340" height="26" rx="5" class="dg-hl"/>
+    <text class="dg-s" x="150" y="288">LLM note: “Dr. Anita Nair’s Cardiology hours.”</text>
+    <text class="dg-s" x="145" y="318">+ “She sees patients Monday to Wed…”</text>
+    <line x1="492" y1="300" x2="512" y2="300" class="dg-a" marker-end="url(#qa)"/>
+    <text class="dg-s" x="520" y="292">Nair and Cardiology are now</text><text class="dg-s" x="520" y="311">written in the chunk text itself</text>
+    <text class="dg-s" x="790" y="292">vector: strong</text><text class="dg-s" x="790" y="311">BM25: finds “Nair”</text>
+
+    <text class="dg-s" x="450" y="372" text-anchor="middle">Late chunking adds context to the vector, inside the embedding model (no LLM, text unchanged).</text>
+    <text class="dg-s" x="450" y="392" text-anchor="middle">Contextual retrieval adds context to the text (an LLM writes a note), so every index benefits, including BM25.</text>
   </svg></div>
+
+  <p><b>1 · Normal chunking.</b> Each chunk goes through the embedder alone, so its vector can only reflect its own words. Chunk 2 becomes “someone has clinic hours”, which matches a question about Dr. Nair only weakly, and BM25 can’t match “Nair” at all. This is the default, and it works when chunks are self-contained (FAQ entries, product specs). It breaks on pronouns, “this policy”, tables without their headers, and sections that rely on their title.</p>
+
+  <p><b>2 · Late chunking</b> (Jina AI, 2024). <i>Analogy: read the whole page first, then highlight each paragraph.</i> A transformer embedder doesn’t embed words in isolation: every layer lets each token look at the other tokens (attention). If the whole page goes through the model in one pass, the token vector for “She” already carries information from “Dr. Anita Nair”. Late chunking does exactly that: it runs the full document (up to the model’s context, e.g. 8k tokens) through a long-context embedder, keeps the <i>token</i> vectors, and only then averages the tokens inside each chunk’s span into one vector per chunk. The cut happens <i>late</i>, after the context has been mixed in, rather than before.</p>
+  <ul>
+    <li><b>Cost:</b> no LLM; roughly the same embedding compute as normal chunking, but you need an embedder that exposes token vectors and has a long context window.</li>
+    <li><b>Limits:</b> the stored text is unchanged, so BM25 and re-rankers see the bare chunk; documents longer than the window must be split into large “macro-chunks” first, and context doesn’t cross those boundaries.</li>
+  </ul>
+
+  <p><b>3 · Contextual retrieval</b> (Anthropic, 2024). <i>Analogy: a librarian writes a one-line label on every index card before filing it.</i> At index time, an LLM receives the whole document and one chunk and writes 50–100 words placing the chunk in context (“This chunk is from the Cardiology OPD timings page and gives Dr. Anita Nair’s weekly hours”). That note is prepended to the chunk, and the combined text goes to the embedder <i>and</i> to BM25. Because the context is now real text, every component benefits: dense search, keyword search, the re-ranker and the generator.</p>
+  <ul>
+    <li><b>Cost:</b> one LLM call per chunk at index time (queries cost nothing extra). With prompt caching of the document, Anthropic estimated about $1 per million document tokens; re-indexing a changed document re-runs its calls.</li>
+    <li><b>Reported effect</b> (Anthropic’s own benchmark, so vendor-reported): failed top-20 retrievals fell about 35 % with contextual embeddings, about 49 % when BM25 also used the context, and about 67 % with re-ranking on top.</li>
+    <li><b>Risk:</b> the LLM can write a wrong note (a wrong department, say), and that error is then baked into the index. Spot-check notes, and keep the original chunk text for display and citations.</li>
+  </ul>
+
+  <table>
+    <tr><th></th><th>Normal</th><th>Late chunking</th><th>Contextual retrieval</th></tr>
+    <tr><td>Where context is added</td><td>nowhere</td><td>inside the embedder (token attention)</td><td>in the text (LLM-written note)</td></tr>
+    <tr><td>Stored text changes?</td><td>no</td><td>no</td><td>yes: note + chunk</td></tr>
+    <tr><td>Helps BM25 / re-ranker?</td><td>—</td><td>no</td><td>yes</td></tr>
+    <tr><td>Index-time cost</td><td>embedding only</td><td>embedding (long-context model)</td><td>+1 LLM call per chunk</td></tr>
+    <tr><td>Query-time cost</td><td colspan="3">the same for all three</td></tr>
+    <tr><td>Needs</td><td>any embedder</td><td>long-context embedder with token outputs</td><td>an LLM (prompt caching keeps it cheap); any embedder</td></tr>
+    <tr><td>Pick it when</td><td>chunks stand alone</td><td>you want context for free and only use dense search</td><td>hybrid search, many pronoun or heading-dependent chunks, and a re-index budget</td></tr>
+  </table>
+  <p class="small">A cheap first step before either one: prepend the document title and section heading to every chunk (“Cardiology OPD timings › Dr. Nair”). It’s rule-based contextual retrieval and often recovers much of the gain.</p>
+  <div class="inma">MediAssist’s doctor pages have exactly this problem (a doctor named once, then “she/he” in later lines), which matches the q33-type misses. Try title + heading prefixes first (no cost), measure on the eval set, then contextual notes generated with gpt-oss-20b for the ~75 chunks: about 75 LLM calls once per re-index.</div>
   <h4>How big should a chunk be?</h4>
   <p>Big enough to hold the answer plus its local context, small enough that the top-k is <i>about the answer</i> rather than about everything near it. A useful rule is to <b>match chunk size to the question type</b>:</p>
   <table>
