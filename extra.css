@@ -1,0 +1,61 @@
+/* Additions (22 Dec 2026): interview prep, scored MCQs, papers, new stages, cheat-sheet, drills, tracker */
+:root{ --s18:#0d9488; --s19:#9333ea; --s20:#dc2626; --s21:#b91c1c; --s22:#0e7490; --s23:#4338ca; --s24:#16a34a; --s25:#ea580c; --s26:#0f766e; --s27:#7c2d12; --s28:#1e40af; --s29:#6d28d9; }
+
+/* "new material" marker on merged blocks */
+.addtag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#fff;background:var(--s18);border-radius:10px;padding:1px 8px;margin-right:6px;vertical-align:middle}
+.added{border-left:3px solid var(--s18);padding-left:14px;margin-left:-17px}
+@media (max-width:900px){.added{margin-left:0}}
+
+/* interview prep */
+.iprep{border:2px solid var(--s28);border-radius:12px;padding:12px 16px;margin:26px 0 14px;background:var(--panel)}
+.iprep>.ipt{display:block;font-weight:700;font-size:18px;color:var(--s28);margin-bottom:6px}
+.iprep>.ipt::before{content:"🎯 "}
+.iprep h4{margin:.9em 0 .3em;color:var(--muted);font-size:14px;letter-spacing:.6px;text-transform:uppercase}
+.iprep details.deep{margin:8px 0}
+.iprep details.deep>div{font-size:15.5px}
+.qtype{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;border-radius:10px;padding:1px 8px;margin-right:6px;color:#fff;vertical-align:middle}
+.qtype.why{background:var(--s1)} .qtype.debug{background:var(--s12)} .qtype.design{background:var(--s4)} .qtype.num{background:var(--s5)}
+.iprep .quiz{margin:14px 0 4px}
+
+/* quiz score badge (all quizzes) */
+.qscore{float:right;font-size:13px;font-weight:600;color:var(--muted)}
+.qscore b{color:var(--ink)}
+.qscore button{margin-left:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:6px;font-size:12px;padding:1px 7px;cursor:pointer}
+.quiz .expl .why-wrong{display:block;margin-top:4px;color:var(--muted)}
+
+/* papers */
+.papers{border:1px solid var(--line);border-left:5px solid var(--s19);border-radius:8px;padding:10px 16px;margin:14px 0;background:var(--panel)}
+.papers>.pt{display:block;font-weight:700;color:var(--s19);margin-bottom:4px}
+.papers>.pt::before{content:"📄 "}
+.papers ul{margin:4px 0;padding-left:20px}
+.papers li{margin:5px 0;font-size:15px}
+.pri{display:inline-block;font-size:11px;font-weight:700;border-radius:10px;padding:0 7px;margin-left:4px;vertical-align:middle}
+.pri.must{background:var(--warn-bg);color:var(--warn-bd);border:1px solid var(--warn-bd)}
+.pri.good{background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+
+/* source lesson chips */
+.lsrc{font-size:13px;color:var(--muted);margin:2px 0 10px}
+.lsrc a{text-decoration:none;border:1px solid var(--line);border-radius:10px;padding:0 7px;margin:0 3px 3px 0;display:inline-block;background:var(--soft)}
+
+/* MediAssist tie-in */
+.inma{background:var(--soft);border:1px dashed var(--s4);border-radius:8px;padding:8px 14px;margin:12px 0;font-size:15.5px}
+.inma::before{content:"🏥 In MediAssist: ";font-weight:700;color:var(--s4)}
+
+/* cheat-sheet */
+.cheat{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;margin:12px 0}
+.cheat>div{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--panel);font-size:14.5px;line-height:1.5}
+.cheat>div>b:first-child{display:block;color:var(--s27);margin-bottom:2px}
+.cheat .n{display:inline-block;min-width:22px;font-weight:700;color:var(--muted)}
+
+/* system design drills */
+.drill{border:1px solid var(--line);border-radius:12px;padding:6px 18px 12px;margin:18px 0;background:var(--panel)}
+.drill h4{color:var(--s28)}
+.drill table{font-size:14.5px}
+
+/* tracker */
+#tracker table td,#tracker table th{padding:5px 8px;font-size:14px}
+#tracker .ok{color:var(--ok-bd);font-weight:700}
+#tracker .bar2{height:10px;border-radius:5px;background:var(--line);overflow:hidden;min-width:80px}
+#tracker .bar2>i{display:block;height:100%;background:var(--s24)}
+.studyorder li{margin:6px 0}
+.studyorder input{margin-right:8px}
