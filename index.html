@@ -293,18 +293,62 @@ for d in docs:
   </table>
   <p><b>BGE-M3</b> produces all three from one forward pass; you can fuse the scores (the lesson suggests starting around 0.4 dense + 0.2 sparse + 0.4 multi-vector and tuning on your data). Production stacks usually layer them: <b>dense first pass → add sparse and fuse for recall → multi-vector or cross-encoder on the top ~50 for precision</b>.</p>
 
-  <h4>Shrinking vectors: Matryoshka and quantization</h4>
-  <p><b>Storage arithmetic.</b> A 1,536-dimension float32 vector is 6 KB; 10 million of them is ~61 GB of RAM before any index overhead. Two tricks cut this:</p>
+  <h4 id="idx-shrink">Shrinking vectors: Matryoshka and quantization</h4>
+  <p><b>Why storage becomes a problem.</b> An embedding is a list of numbers, and each number is normally a <b>float32</b>: 32 bits = 4 bytes. So one vector costs <i>dimensions × 4 bytes</i>:</p>
+  $$1{,}536 \text{ numbers} \times 4 \text{ bytes} = 6{,}144 \text{ bytes} \approx 6 \text{ KB per vector}$$
+  $$10{,}000{,}000 \text{ vectors} \times 6{,}144 \text{ bytes} \approx 61 \text{ GB}$$
+  <p>That is 61 GB of RAM before the index structure (HNSW links add more), because fast vector search wants every vector in memory. For comparison, MediAssist’s ~75 chunks × 384 numbers × 4 bytes ≈ 115 KB, so none of this matters at your scale. It matters from roughly 1M+ vectors. Since size = <b>how many numbers</b> × <b>bytes per number</b>, there are two dials to turn, and the two tricks below turn one each.</p>
+
+  <p><b>Trick 1 · Matryoshka: keep fewer numbers.</b> <i>Analogy: a news article written “most important first”.</i> The headline and first paragraph carry the story, and later paragraphs add detail, so an editor can cut from the bottom and the story survives. An ordinary embedding is more like a jigsaw: information is spread evenly across all 1,536 numbers, and dropping any of them damages the picture.</p>
   <ul>
-    <li><b>Matryoshka Representation Learning</b> (“Russian doll”): the model is trained so the <i>first</i> N numbers are already a usable embedding. Keep 256 of 1,536 dimensions → 6× less storage for roughly <b>1–5 % accuracy loss</b> (the two lessons quote ~1 % and 3–5 %; it depends on the model, so measure). Re-normalise after cutting. Only works for models trained this way; truncating MiniLM would hurt badly.</li>
-    <li><b>Quantization</b>: store each number in fewer bits. <b>int8</b> = 4× smaller with little loss. <b>Binary</b> (keep only the sign) = 32× smaller; compare with Hamming distance (count differing bits). Recall drops ~5–10 %, so the standard pattern is <b>binary search over everything → re-score the top ~1,000 with full-precision vectors</b>, which recovers most of the accuracy.</li>
+    <li><b>How the model learns this:</b> during training, the loss is computed not only on the full vector but also on its first 64, 128, 256, 512 … numbers, and all these losses are added. To do well on every prefix, the model learns to pack the most useful information into the <b>first</b> numbers (like nested Russian dolls, each smaller doll a complete doll).</li>
+    <li><b>Using it:</b> keep the first 256 numbers, then <b>re-normalise</b> (divide by the new length), because the cut vector is shorter than 1, and cosine = dot product only holds for length-1 vectors. Result: 1,536 → 256 = <b>6× smaller</b>, typically for about <b>1–5 % lower retrieval quality</b> (the lessons quote ~1 % and 3–5 %; it depends on the model and data, so measure on your eval).</li>
+    <li><b>Only for models trained this way</b> (e.g. OpenAI text-embedding-3, Nomic embed v1.5, several recent BGE/Jina models). Cutting an ordinary model like MiniLM just throws away random parts of the meaning.</li>
   </ul>
+
+  <p><b>Trick 2 · Quantization: fewer bits per number.</b> <i>Analogy: describing people’s heights.</i> float32 is “172.4381 cm”. <b>int8</b> is choosing one of 256 marks on a ruler (“mark 143”). <b>Binary</b> is only “above or below average”. Each step is cruder, but often precise enough to tell who is close to whom.</p>
+  <ul>
+    <li><b>int8 (4× smaller):</b> for each dimension, map its observed range onto 256 integer levels: \(q = \text{round}\big(255\cdot\frac{x-\min}{\max-\min}\big)\). The rounding error is small relative to the differences that decide rankings, so the loss is usually small (often about 1 % or less).</li>
+    <li><b>Binary (32× smaller):</b> keep only the sign: bit = 1 if the number is positive, else 0. 1,536 numbers become 1,536 bits = 192 bytes. Similarity becomes <b>Hamming distance</b>, the number of positions where two bit strings differ: XOR the two strings, then count the 1s. CPUs do this for 64 bits in a single instruction, so it’s extremely fast. The cost is precision: recall typically falls about 5–10 %, and more for low-dimensional models (384 dimensions lose more than 1,024+).</li>
+  </ul>
+
+  <p><b>Getting the accuracy back: search crude, then re-score precisely.</b> <i>Analogy: shortlist 1,000 CVs by keyword, then read only those carefully.</i></p>
+  <ol>
+    <li>Search <b>all</b> vectors with the binary copies (in RAM, tiny, very fast) and keep the top ~1,000 candidates. The true best results are almost always somewhere in this shortlist, just not in the right order.</li>
+    <li>Load the full-precision vectors of only those 1,000 (from disk or cheaper storage: 1,000 × 6 KB = 6 MB) and compute exact cosine scores to re-rank them. This recovers most of the lost accuracy.</li>
+  </ol>
+
+  <div class="diagram"><svg viewBox="0 0 900 260" role="img" aria-label="Memory for 10 million vectors under each storage option">
+    <text class="dg-t" x="20" y="22" font-weight="700">RAM for 10 million vectors (1,536 dims), vectors only</text>
+    <text class="dg-s" x="20" y="56">float32, all 1,536</text><rect x="250" y="42" width="560" height="20" rx="4" class="dg-soft"/><text class="dg-s" x="818" y="57">61.4 GB</text>
+    <text class="dg-s" x="20" y="96">int8 (4× smaller)</text><rect x="250" y="82" width="140" height="20" rx="4" class="dg-box"/><text class="dg-s" x="398" y="97">15.4 GB</text>
+    <text class="dg-s" x="20" y="136">Matryoshka 256 dims</text><rect x="250" y="122" width="93" height="20" rx="4" class="dg-box"/><text class="dg-s" x="351" y="137">10.2 GB</text>
+    <text class="dg-s" x="20" y="176">binary (32× smaller)</text><rect x="250" y="162" width="18" height="20" rx="4" class="dg-hl2"/><text class="dg-s" x="276" y="177">1.9 GB</text>
+    <text class="dg-s" x="20" y="216">Matryoshka 256 + binary</text><rect x="250" y="202" width="4" height="20" rx="1" class="dg-hl"/><text class="dg-s" x="262" y="217">0.32 GB  (192× smaller)</text>
+    <text class="dg-s" x="450" y="250" text-anchor="middle">The two tricks stack: Matryoshka cuts how many numbers, quantization cuts the bits per number.</text>
+  </svg></div>
+
+  <table>
+    <tr><th>Option (10M × 1,536)</th><th>Bytes per vector</th><th>Total</th><th>Typical quality cost</th><th>Use when</th></tr>
+    <tr><td>float32, full</td><td>6,144</td><td>61.4 GB</td><td>baseline</td><td>small corpora (under ~1M vectors)</td></tr>
+    <tr><td>int8</td><td>1,536</td><td>15.4 GB</td><td>~1 % or less</td><td>easy default win at scale</td></tr>
+    <tr><td>Matryoshka 256</td><td>1,024</td><td>10.2 GB</td><td>~1–5 %</td><td>the model supports it</td></tr>
+    <tr><td>binary + re-score top 1,000</td><td>192 in RAM (+ full copy on disk)</td><td>1.9 GB RAM</td><td>~5–10 % before re-scoring; small after</td><td>very large corpora, high-dimension models</td></tr>
+  </table>
+  <p class="small">Quality figures are typical ranges reported in the lessons and vendor write-ups, not guarantees; always compare recall@k on your own eval set before switching.</p>
 <pre class="code">def matryoshka(vecs, dim):            # vecs: (n, D) unit vectors from a Matryoshka-trained model
     v = vecs[:, :dim]                  # keep the first `dim` numbers
     return v / np.linalg.norm(v, axis=1, keepdims=True)   # re-normalise, or cosine = dot breaks
 
 def binary(vecs):                      # 1 bit per dimension: 32x smaller than float32
-    return np.packbits(vecs > 0, axis=1)</pre>
+    return np.packbits(vecs > 0, axis=1)
+
+def search(q, bits, full, k=5, shortlist=1000):
+    ham = np.unpackbits(bits ^ binary(q[None]), axis=1).sum(1)  # Hamming distance to every doc
+    cand = np.argsort(ham)[:shortlist]                           # crude but fast shortlist
+    exact = full[cand] @ q                                       # exact cosine on 1,000 only
+    return cand[np.argsort(-exact)[:k]]</pre>
+  <p class="small"><code>search</code> is the two-step pattern: Hamming distance over all binary codes, then exact cosine with full vectors for the shortlist only. Real systems (FAISS, Qdrant, Weaviate) do the same with optimised code.</p>
   <p class="small">Why re-normalise: cutting a unit vector makes it shorter than 1, and different vectors shrink by different amounts, so the dot product would no longer equal cosine.</p>
 
   <div class="box warn"><span class="bt">Embedding pitfalls that cost real recall</span>
