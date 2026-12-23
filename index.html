@@ -639,16 +639,196 @@ def search(q, bits, full, k=5, shortlist=1000):
   <div class="added">
   <p class="lsrc"><span class="addtag">added 22 Dec</span> from <a href="https://aiengineeringfromscratch.com/learn/nlp-foundations-to-advanced/information-retrieval-search">05.14 Information retrieval and search</a></p>
   <h3 id="ir-sparse">Inside sparse search: the inverted index and TF-IDF</h3>
+  <p>We’ll use one tiny corpus for this whole section: four chunks from the hospital help pages, and the question <b>“dialysis floor”</b>.</p>
   <div class="box analogy"><span class="bt">Analogy: the index at the back of a textbook</span>
-    You don’t read the whole book to find “dialysis”; you look it up in the index, which lists the pages it appears on. An <b>inverted index</b> is exactly that: for every word, the list of chunks containing it (a “posting list”). A query only touches the posting lists of its own words, so keyword search over millions of documents takes milliseconds.</div>
-  <p><b>TF-IDF</b> scores a chunk by summing, over the query words, <i>term frequency</i> (how often the word appears in the chunk) × <i>inverse document frequency</i> (how rare it is across chunks, \(\log\frac{N}{n(q)}\)). Rare words carry the signal; “the” carries none. <b>BM25</b> (formula in <a href="#bm25">Stage 9</a>) is TF-IDF with two fixes: term frequency <b>saturates</b> (k₁ ≈ 1.2–2, default 1.5) and long chunks are <b>penalised</b> (b ≈ 0.75). Those defaults come from Robertson’s work and rarely need tuning.</p>
+    To find “dialysis” in a 600-page book you don’t read every page. You turn to the index, which lists the pages the word appears on. An <b>inverted index</b> does the same for chunks: for every word it stores the list of chunks that contain it, called a <b>posting list</b>, usually with a count of how many times the word appears there.</div>
+
+  <h4>Step 1: build the index once, offline</h4>
+  <p>Each chunk is lower-cased and split into words, and every word adds the chunk’s ID to its own posting list. It’s called “inverted” because a normal document goes chunk → words, and this table goes word → chunks.</p>
+  <div class="diagram"><svg viewBox="0 0 900 300" role="img" aria-label="Four chunks feed an inverted index; the query dialysis floor only reads two posting lists">
+    <text class="dg-s" x="20" y="14">chunks (the corpus)</text>
+    <rect x="20" y="22" width="300" height="52" rx="8" class="dg-box"/><text class="dg-t" x="32" y="53">C1</text><text class="dg-s" x="64" y="44">Dialysis unit, 2nd floor.</text><text class="dg-s" x="64" y="62">Dialysis runs 7 am–7 pm, Mon–Sat.</text>
+    <rect x="20" y="86" width="300" height="52" rx="8" class="dg-box"/><text class="dg-t" x="32" y="117">C2</text><text class="dg-s" x="64" y="108">Cardiology OPD: Dr. Nair sees</text><text class="dg-s" x="64" y="126">heart patients on Tuesdays.</text>
+    <rect x="20" y="150" width="300" height="52" rx="8" class="dg-box"/><text class="dg-t" x="32" y="181">C3</text><text class="dg-s" x="64" y="172">Visiting hours for the general</text><text class="dg-s" x="64" y="190">ward are 4 pm–7 pm.</text>
+    <rect x="20" y="214" width="300" height="52" rx="8" class="dg-box"/><text class="dg-t" x="32" y="245">C4</text><text class="dg-s" x="64" y="236">The pharmacy is open 24 hours</text><text class="dg-s" x="64" y="254">on the ground floor.</text>
+    <line x1="324" y1="144" x2="366" y2="144" class="dg-a"/>
+    <text class="dg-s" x="380" y="14">inverted index: word → chunk · count</text>
+    <rect x="380" y="22" width="240" height="30" rx="6" class="dg-hl"/><text class="dg-m" x="392" y="42">dialysis   → C1·2</text>
+    <rect x="380" y="58" width="240" height="30" rx="6" class="dg-hl"/><text class="dg-m" x="392" y="78">floor      → C1·1, C4·1</text>
+    <rect x="380" y="94" width="240" height="30" rx="6" class="dg-soft"/><text class="dg-m" x="392" y="114">cardiology → C2·1</text>
+    <rect x="380" y="130" width="240" height="30" rx="6" class="dg-soft"/><text class="dg-m" x="392" y="150">heart      → C2·1</text>
+    <rect x="380" y="166" width="240" height="30" rx="6" class="dg-soft"/><text class="dg-m" x="392" y="186">hours      → C3·1, C4·1</text>
+    <rect x="380" y="202" width="240" height="30" rx="6" class="dg-soft"/><text class="dg-m" x="392" y="222">pharmacy   → C4·1</text>
+    <text class="dg-s" x="392" y="254">… one posting list per word</text>
+    <rect x="690" y="22" width="190" height="52" rx="8" class="dg-hl2"/><text class="dg-t" x="785" y="44" text-anchor="middle">query</text><text class="dg-m" x="785" y="63" text-anchor="middle">"dialysis floor"</text>
+    <line x1="688" y1="40" x2="626" y2="37" class="dg-a"/><line x1="688" y1="60" x2="626" y2="72" class="dg-a"/>
+    <rect x="690" y="130" width="190" height="104" rx="8" class="dg-box"/>
+    <text class="dg-t" x="704" y="154">reads 2 lists only</text>
+    <text class="dg-s" x="704" y="176">candidates: C1, C4</text>
+    <text class="dg-s" x="704" y="196">C2, C3 are never opened</text>
+    <text class="dg-s" x="704" y="216">→ milliseconds, any size</text>
+    <line x1="785" y1="78" x2="785" y2="126" class="dg-a"/>
+    <text class="dg-s" x="450" y="292" text-anchor="middle">Search cost depends on the length of the query’s posting lists, not on how many chunks exist.</text>
+  </svg></div>
+
+  <h4>Step 2: score the candidates with TF-IDF</h4>
+  <p>Finding candidates is half the job; they still need an order. TF-IDF gives each query word two numbers and multiplies them:</p>
+  <ul>
+    <li><b>TF, term frequency</b>: how many times the word appears in this chunk. More mentions suggest the chunk is more about it.</li>
+    <li><b>IDF, inverse document frequency</b>: \(\log\frac{N}{n(q)}\), where N is the number of chunks and n(q) is how many contain the word. A word found in few chunks is a strong clue; a word found in every chunk gives \(\log 1 = 0\) and adds nothing. That’s why “the” and “hospital” carry no signal here.</li>
+  </ul>
+  $$\text{TF-IDF}(D,Q)=\sum_{q\in Q} tf(q,D)\cdot\log\frac{N}{n(q)}$$
+  <p>With N = 4 (natural log): “dialysis” is in 1 chunk, so IDF = ln 4 ≈ 1.39. “floor” is in 2 chunks, so IDF = ln 2 ≈ 0.69. The rarer word is worth twice as much.</p>
+  <table>
+    <tr><th>Chunk</th><th>dialysis: tf × idf</th><th>floor: tf × idf</th><th>Score</th></tr>
+    <tr><td>C1</td><td>2 × 1.39 = 2.77</td><td>1 × 0.69 = 0.69</td><td><b>3.47</b> (rank 1)</td></tr>
+    <tr><td>C4</td><td>0</td><td>1 × 0.69 = 0.69</td><td>0.69 (rank 2)</td></tr>
+    <tr><td>C2, C3</td><td colspan="2">not in either posting list, never scored</td><td>0</td></tr>
+  </table>
+
+  <h4>Step 3: BM25 fixes two weaknesses of TF-IDF</h4>
+  <p>Plain TF-IDF has two problems. A chunk that repeats “dialysis” 10 times scores 10× higher than one that says it once, which rewards spam. And a 2,000-word chunk that mentions a word once in passing scores the same as a 50-word chunk that is entirely about it. <b>BM25</b> (full formula in <a href="#bm25">Stage 9</a>) adds two fixes:</p>
+  <div class="diagram"><svg viewBox="0 0 900 270" role="img" aria-label="Left: TF-IDF grows linearly with term frequency while BM25 saturates. Right: the same single mention scores lower in a long chunk">
+    <text class="dg-t" x="80" y="20">Fix 1: saturation (k₁ = 1.5)</text>
+    <line x1="80" y1="220" x2="530" y2="220" class="dg-a"/><line x1="80" y1="220" x2="80" y2="34" class="dg-a"/>
+    <text class="dg-s" x="300" y="250" text-anchor="middle">times the word appears in the chunk (tf)</text>
+    <text class="dg-s" x="74" y="224" text-anchor="end">0</text><text class="dg-s" x="74" y="130" text-anchor="end">5</text><text class="dg-s" x="74" y="44" text-anchor="end">10</text>
+    <text class="dg-s" x="124" y="236" text-anchor="middle">1</text><text class="dg-s" x="300" y="236" text-anchor="middle">5</text><text class="dg-s" x="520" y="236" text-anchor="middle">10</text>
+    <polyline points="80,220 520,40" fill="none" stroke="var(--s12)" stroke-width="2.2"/>
+    <text class="dg-s" x="420" y="72" fill="var(--s12)">TF-IDF: keeps growing</text>
+    <line x1="80" y1="175" x2="520" y2="175" stroke="var(--muted)" stroke-dasharray="4 4"/>
+    <text class="dg-s" x="525" y="179">ceiling k₁+1 = 2.5</text>
+    <polyline points="80,220 124,202 168,194 212,190 300,185 388,183 520,181" fill="none" stroke="var(--s10)" stroke-width="2.6"/>
+    <text class="dg-s" x="300" y="204" fill="var(--s10)">BM25: 1.0 → 1.43 → 1.67 → 1.92 (tf=5) → 2.17 (tf=10)</text>
+    <text class="dg-t" x="610" y="20">Fix 2: length penalty (b = 0.75)</text>
+    <text class="dg-s" x="610" y="44">one mention (tf = 1), average chunk = 100 words</text>
+    <text class="dg-s" x="610" y="84">50-word chunk</text>
+    <rect x="610" y="92" width="232" height="26" rx="4" class="dg-hl"/><text class="dg-s" x="850" y="110">1.29</text>
+    <text class="dg-s" x="610" y="152">500-word chunk</text>
+    <rect x="610" y="160" width="65" height="26" rx="4" class="dg-box"/><text class="dg-s" x="683" y="178">0.36</text>
+    <text class="dg-s" x="610" y="216">same word, same count: the short chunk</text>
+    <text class="dg-s" x="610" y="234">is much more likely to be about it</text>
+  </svg></div>
+  <ul>
+    <li><b>Saturation (k₁, usually 1.2–2, default 1.5)</b>: the first mention counts fully, the second adds less, and no amount of repetition can push one word past k₁+1. Repeating a keyword stops paying off quickly.</li>
+    <li><b>Length normalisation (b ≈ 0.75)</b>: tf is divided by a factor that grows with chunk length relative to the average. b = 0 turns this off; b = 1 applies it fully.</li>
+  </ul>
+  <p>These defaults come from Robertson and colleagues’ work in the 1990s and rarely need tuning. BM25 also uses a slightly smoothed IDF so very common words never go negative. In an interview, a good one-line summary is <i>“BM25 is TF-IDF with diminishing returns on repeats and a penalty for long documents.”</i></p>
 
   <h3 id="ir-dense-train">How a dense retriever learns: DPR and in-batch negatives</h3>
-  <p><b>Dense Passage Retrieval</b> (DPR, 2020) trained two BERT encoders, one for questions and one for passages, so that a question’s vector is closest to its correct passage. The training trick worth knowing for interviews is <b>in-batch negatives</b>:</p>
-  $$\mathcal L=-\log\frac{\exp(\mathbf q_i\cdot\mathbf p_i)}{\sum_{j=1}^{B}\exp(\mathbf q_i\cdot\mathbf p_j)}$$
-  <p>In words: in a batch of B (question, passage) pairs, each question must score its own passage higher than the other B−1 passages, which serve as free “wrong answers”. Bigger batches = more negatives = better embeddings. Adding <b>hard negatives</b> (passages BM25 ranks high but that are wrong) teaches the fine distinctions. This is the same loss Sentence-Transformers calls <code>MultipleNegativesRankingLoss</code>, which you’d use to fine-tune MiniLM on hospital (question, chunk) pairs.</p>
+  <p>BM25 only matches words that appear in both the question and the chunk. Ask “when can I get my kidney treatment?” and it can’t find C1, because the chunk says “dialysis”. A <b>dense retriever</b> turns text into a vector of meaning, so related wording lands close together. <b>Dense Passage Retrieval</b> (DPR, Karpukhin et al., 2020) is the standard recipe for training one.</p>
+
+  <h4>The architecture: two encoders (a bi-encoder)</h4>
+  <div class="diagram"><svg viewBox="0 0 900 215" role="img" aria-label="Bi-encoder: a question encoder and a passage encoder each output a vector; the score is their dot product">
+    <rect x="20" y="30" width="220" height="44" rx="8" class="dg-soft"/><text class="dg-t" x="130" y="57" text-anchor="middle">“When is dialysis?”</text>
+    <rect x="290" y="30" width="190" height="44" rx="8" class="dg-box"/><text class="dg-t" x="385" y="50" text-anchor="middle">question encoder</text><text class="dg-s" x="385" y="66" text-anchor="middle">BERT #1</text>
+    <rect x="530" y="30" width="170" height="44" rx="8" class="dg-hl2"/><text class="dg-m" x="615" y="57" text-anchor="middle">q = [0.12, −0.40, …]</text>
+    <rect x="20" y="126" width="220" height="44" rx="8" class="dg-soft"/><text class="dg-t" x="130" y="153" text-anchor="middle">C1: “Dialysis runs 7–7…”</text>
+    <rect x="290" y="126" width="190" height="44" rx="8" class="dg-box"/><text class="dg-t" x="385" y="146" text-anchor="middle">passage encoder</text><text class="dg-s" x="385" y="162" text-anchor="middle">BERT #2</text>
+    <rect x="530" y="126" width="170" height="44" rx="8" class="dg-hl2"/><text class="dg-m" x="615" y="153" text-anchor="middle">p = [0.10, −0.35, …]</text>
+    <line x1="242" y1="52" x2="286" y2="52" class="dg-a"/><line x1="482" y1="52" x2="526" y2="52" class="dg-a"/>
+    <line x1="242" y1="148" x2="286" y2="148" class="dg-a"/><line x1="482" y1="148" x2="526" y2="148" class="dg-a"/>
+    <rect x="745" y="78" width="135" height="44" rx="8" class="dg-hl"/><text class="dg-t" x="812" y="98" text-anchor="middle">score = q · p</text><text class="dg-s" x="812" y="114" text-anchor="middle">high = relevant</text>
+    <line x1="702" y1="56" x2="742" y2="90" class="dg-a"/><line x1="702" y1="144" x2="742" y2="110" class="dg-a"/>
+    <text class="dg-s" x="450" y="205" text-anchor="middle">Passages are encoded once, offline, and stored in the vector DB. At search time only the question is encoded, then a nearest-neighbour search.</text>
+  </svg></div>
+  <p>The two encoders never see each other’s text, which is what makes this fast: every chunk’s vector can be pre-computed. (A <b>cross-encoder</b> reads question and chunk together and is more accurate, but must run once per pair, so it is used only to re-rank a short list.)</p>
+
+  <h4>The training trick: in-batch negatives</h4>
+  <p>To learn, the model needs right answers <i>and</i> wrong answers for each question. Labelling wrong answers is expensive, so DPR reuses the batch: the other questions’ correct passages are, almost always, wrong for this question. Here is a batch of B = 4 (question, passage) pairs, with each cell holding the score q<sub>i</sub>·p<sub>j</sub>:</p>
+  <div class="diagram"><svg viewBox="0 0 900 290" role="img" aria-label="4 by 4 score matrix; the diagonal holds the correct pairs, other cells in each row are free negatives">
+    <text class="dg-s" x="355" y="30" text-anchor="middle">p1 dialysis</text><text class="dg-s" x="465" y="30" text-anchor="middle">p2 cardiology</text><text class="dg-s" x="575" y="30" text-anchor="middle">p3 visiting</text><text class="dg-s" x="685" y="30" text-anchor="middle">p4 pharmacy</text>
+    <text class="dg-s" x="810" y="30" text-anchor="middle">P(correct)</text>
+    <text class="dg-s" x="290" y="66" text-anchor="end">q1 When is dialysis?</text>
+    <text class="dg-s" x="290" y="110" text-anchor="end">q2 Who is the heart doctor?</text>
+    <text class="dg-s" x="290" y="154" text-anchor="end">q3 When can I visit?</text>
+    <text class="dg-s" x="290" y="198" text-anchor="end">q4 Pharmacy open at night?</text>
+    <rect x="300" y="40" width="110" height="44" class="dg-hl"/><text class="dg-t" x="355" y="67" text-anchor="middle">8.1</text>
+    <rect x="410" y="40" width="110" height="44" class="dg-cell"/><text class="dg-s" x="465" y="67" text-anchor="middle">2.0</text>
+    <rect x="520" y="40" width="110" height="44" class="dg-cell"/><text class="dg-s" x="575" y="67" text-anchor="middle">3.5</text>
+    <rect x="630" y="40" width="110" height="44" class="dg-cell"/><text class="dg-s" x="685" y="67" text-anchor="middle">1.2</text>
+    <rect x="300" y="84" width="110" height="44" class="dg-cell"/><text class="dg-s" x="355" y="111" text-anchor="middle">1.5</text>
+    <rect x="410" y="84" width="110" height="44" class="dg-hl"/><text class="dg-t" x="465" y="111" text-anchor="middle">7.4</text>
+    <rect x="520" y="84" width="110" height="44" class="dg-cell"/><text class="dg-s" x="575" y="111" text-anchor="middle">1.0</text>
+    <rect x="630" y="84" width="110" height="44" class="dg-cell"/><text class="dg-s" x="685" y="111" text-anchor="middle">0.8</text>
+    <rect x="300" y="128" width="110" height="44" class="dg-cell"/><text class="dg-s" x="355" y="155" text-anchor="middle">3.0</text>
+    <rect x="410" y="128" width="110" height="44" class="dg-cell"/><text class="dg-s" x="465" y="155" text-anchor="middle">1.1</text>
+    <rect x="520" y="128" width="110" height="44" class="dg-hl"/><text class="dg-t" x="575" y="155" text-anchor="middle">6.9</text>
+    <rect x="630" y="128" width="110" height="44" class="dg-cell"/><text class="dg-s" x="685" y="155" text-anchor="middle">3.2</text>
+    <rect x="300" y="172" width="110" height="44" class="dg-cell"/><text class="dg-s" x="355" y="199" text-anchor="middle">1.0</text>
+    <rect x="410" y="172" width="110" height="44" class="dg-cell"/><text class="dg-s" x="465" y="199" text-anchor="middle">0.9</text>
+    <rect x="520" y="172" width="110" height="44" class="dg-cell"/><text class="dg-s" x="575" y="199" text-anchor="middle">2.8</text>
+    <rect x="630" y="172" width="110" height="44" class="dg-hl"/><text class="dg-t" x="685" y="199" text-anchor="middle">7.2</text>
+    <text class="dg-t" x="810" y="67" text-anchor="middle">0.987</text><text class="dg-t" x="810" y="111" text-anchor="middle">0.994</text><text class="dg-t" x="810" y="155" text-anchor="middle">0.954</text><text class="dg-t" x="810" y="199" text-anchor="middle">0.984</text>
+    <text class="dg-s" x="450" y="244" text-anchor="middle">Diagonal (highlighted) = the correct pair. The other 3 cells in each row = free “wrong answers” from the same batch.</text>
+    <text class="dg-s" x="450" y="266" text-anchor="middle">Each row is a softmax over the row; the loss pushes the diagonal up and the rest down. One matrix multiply scores all B² pairs.</text>
+  </svg></div>
+  <p>The loss for question i is the softmax <b>cross-entropy</b> with the diagonal as the correct class:</p>
+  $$\mathcal L_i=-\log\frac{\exp(\mathbf q_i\cdot\mathbf p_i)}{\sum_{j=1}^{B}\exp(\mathbf q_i\cdot\mathbf p_j)}$$
+  <p>For row q1: P(correct) = e<sup>8.1</sup> / (e<sup>8.1</sup> + e<sup>2.0</sup> + e<sup>3.5</sup> + e<sup>1.2</sup>) = 0.987, so the loss is −ln 0.987 ≈ 0.013. The model already separates these well, and there is little left to learn from this row.</p>
+  <div class="box analogy"><span class="bt">Analogy: a multiple-choice exam</span>
+    Each question comes with B answer options, and the model must pick its own. With 4 options the test is easy; with 512 options (a big batch) it has to know the material properly. That’s why <b>bigger batches give better embeddings</b>: more negatives, a harder test, for no extra labelling.</div>
+
+  <h4>Hard negatives: the options that look right</h4>
+  <p>Random negatives are usually easy: a pharmacy passage is obviously wrong for a dialysis question. A <b>hard negative</b> is a passage that looks relevant but isn’t, typically one BM25 ranks high for the question. Add <i>“The dialysis unit is closed on Sundays for machine maintenance.”</i> to q1’s row with a score of 7.6:</p>
+  <table>
+    <tr><th>q1’s options</th><th>P(correct)</th><th>Loss</th><th>What the model learns</th></tr>
+    <tr><td>4 easy in-batch passages</td><td>0.987</td><td>0.013</td><td>almost nothing: the row is already solved</td></tr>
+    <tr><td>+ 1 hard negative (score 7.6)</td><td>0.617</td><td>0.482 (≈ 37× larger)</td><td>“both say dialysis; only one gives opening hours”</td></tr>
+  </table>
+  <p>The gradient comes mostly from hard negatives, so they teach the fine distinctions that matter in a hospital corpus, where many chunks share the same department words. One caution: a “hard negative” that is actually a correct answer (a false negative) teaches the wrong thing, so filter mined negatives, for example with a cross-encoder.</p>
+  <p>This is exactly the loss Sentence-Transformers calls <code>MultipleNegativesRankingLoss</code>. Fine-tuning MiniLM on hospital (question, chunk) pairs looks like this:</p>
+<pre class="code">from sentence_transformers import SentenceTransformer, InputExample, losses
+from torch.utils.data import DataLoader
+
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+pairs = [InputExample(texts=["When is dialysis?", dialysis_chunk]),            # (question, positive)
+         InputExample(texts=["Who is the heart doctor?", cardio_chunk, hard_neg]),  # + optional hard negative
+         ...]
+loader = DataLoader(pairs, batch_size=64, shuffle=True)   # 64 → 63 free negatives per question
+loss = losses.MultipleNegativesRankingLoss(model)         # in-batch negatives, as in DPR
+model.fit(train_objectives=[(loader, loss)], epochs=2)</pre>
+  <p>One difference from DPR: Sentence-Transformers usually shares <b>one</b> encoder for questions and passages, which works well when both are short.</p>
+
   <h4>Learned sparse retrieval (SPLADE): the third retriever</h4>
-  <p>SPLADE uses a transformer to give every vocabulary word a weight, then keeps only a few non-zero weights. It still runs on an inverted index like BM25, but it learns <b>which words matter</b> and <b>adds related words</b> that aren’t in the text (a chunk about “cardiology” also gets weight on “heart”). That closes much of the gap between keyword and dense search. Three-way retrieval (BM25 + dense + learned sparse) tends to beat two-way, at the price of another index to run.</p>
+  <p>BM25 is fast and exact but only knows the words that are literally there. Dense search understands meaning but is weak on rare codes and names. <b>SPLADE</b> (Formal et al., 2021) sits in between: a transformer reads the chunk and gives a weight to <b>every word in the vocabulary</b> (about 30,000 for BERT), and training keeps almost all of them at zero.</p>
+  <div class="diagram"><svg viewBox="0 0 900 300" role="img" aria-label="SPLADE turns a chunk into weights over vocabulary words, including related words not in the text">
+    <rect x="20" y="40" width="220" height="70" rx="8" class="dg-soft"/><text class="dg-t" x="32" y="62">C2</text><text class="dg-s" x="32" y="82">Cardiology OPD: Dr. Nair sees</text><text class="dg-s" x="32" y="100">heart patients on Tuesdays.</text>
+    <line x1="242" y1="75" x2="276" y2="75" class="dg-a"/>
+    <rect x="280" y="50" width="160" height="50" rx="8" class="dg-box"/><text class="dg-t" x="360" y="71" text-anchor="middle">BERT + MLM head</text><text class="dg-s" x="360" y="89" text-anchor="middle">weight for all ~30k words</text>
+    <line x1="442" y1="75" x2="476" y2="75" class="dg-a"/>
+    <text class="dg-s" x="480" y="18">sparse vector (non-zero weights only)</text>
+    <text class="dg-m" x="480" y="46">cardiology</text><rect x="590" y="32" width="230" height="20" rx="4" class="dg-box"/><text class="dg-s" x="828" y="47">2.3</text>
+    <text class="dg-m" x="480" y="76">heart</text><rect x="590" y="62" width="190" height="20" rx="4" class="dg-box"/><text class="dg-s" x="788" y="77">1.9</text>
+    <text class="dg-m" x="480" y="106">nair</text><rect x="590" y="92" width="170" height="20" rx="4" class="dg-box"/><text class="dg-s" x="768" y="107">1.7</text>
+    <text class="dg-m" x="480" y="136">tuesday</text><rect x="590" y="122" width="120" height="20" rx="4" class="dg-box"/><text class="dg-s" x="718" y="137">1.2</text>
+    <text class="dg-m" x="480" y="166">cardiac</text><rect x="590" y="152" width="110" height="20" rx="4" class="dg-hl2"/><text class="dg-s" x="708" y="167">1.1  added</text>
+    <text class="dg-m" x="480" y="196">doctor</text><rect x="590" y="182" width="80" height="20" rx="4" class="dg-hl2"/><text class="dg-s" x="678" y="197">0.8  added</text>
+    <text class="dg-m" x="480" y="226">clinic</text><rect x="590" y="212" width="60" height="20" rx="4" class="dg-hl2"/><text class="dg-s" x="658" y="227">0.6  added</text>
+    <text class="dg-s" x="480" y="256">“on”, “sees”, “patients” … and ~30,000 others → 0, not stored</text>
+    <text class="dg-s" x="20" y="150">What SPLADE learned to do:</text>
+    <text class="dg-s" x="20" y="172">• re-weight: “cardiology” 2.3 vs “on” 0</text>
+    <text class="dg-s" x="20" y="192">• expand: “cardiac”, “doctor”, “clinic”</text>
+    <text class="dg-s" x="20" y="212">   get weight though not in the text</text>
+    <text class="dg-s" x="20" y="232">• stay sparse: a few dozen non-zeros,</text>
+    <text class="dg-s" x="20" y="252">   so it fits an inverted index</text>
+    <rect x="480" y="268" width="14" height="12" rx="2" class="dg-box"/><text class="dg-s" x="500" y="279">in the text</text>
+    <rect x="590" y="268" width="14" height="12" rx="2" class="dg-hl2"/><text class="dg-s" x="610" y="279">expansion (not in the text)</text>
+  </svg></div>
+  <p>Now take the query <b>“cardiac clinic”</b>. BM25 scores C2 at 0: neither word is in the chunk. SPLADE gives the query its own sparse vector and scores C2 by the dot product of the shared words: cardiac (1.1 × query weight) + clinic (0.6 × query weight), so C2 is found. Because the vectors are sparse, this still runs on an ordinary <b>inverted index</b>, just with learned weights in the posting lists instead of BM25 counts.</p>
+  <p>How it stays sparse: each vocabulary weight is \(w_j=\max_i \log\big(1+\text{ReLU}(\text{logit}_{ij})\big)\) over the chunk’s tokens i, using BERT’s masked-language-model head (the part that predicts “which word fits here”, which is why related words appear). Training adds a sparsity penalty (the FLOPS regulariser) that pushes most weights to exactly zero.</p>
+  <table>
+    <tr><th></th><th>BM25</th><th>Dense (DPR / MiniLM)</th><th>Learned sparse (SPLADE)</th></tr>
+    <tr><td>Vector</td><td>word counts, mostly zeros</td><td>384–1,024 numbers, all non-zero</td><td>learned word weights, mostly zeros</td></tr>
+    <tr><td>Index</td><td>inverted index</td><td>ANN index (HNSW etc.)</td><td>inverted index</td></tr>
+    <tr><td>Finds “dialysis floor” → C1</td><td>yes</td><td>yes</td><td>yes</td></tr>
+    <tr><td>Finds “kidney treatment” → C1</td><td>no (no shared words)</td><td>yes</td><td>often (if it learned the expansion)</td></tr>
+    <tr><td>Finds code “C-202”</td><td>yes</td><td>weak</td><td>yes</td></tr>
+    <tr><td>Training needed</td><td>none</td><td>yes</td><td>yes</td></tr>
+  </table>
+  <p>Three-way retrieval (BM25 + dense + learned sparse, merged with RRF) tends to beat two-way, at the price of one more index to build and run. Models such as BGE-M3 output a dense and a sparse vector from one forward pass, which keeps that cost down.</p>
+  <div class="box key"><span class="bt">In MediAssist</span>
+    MediAssist runs two retrievers: in-memory BM25 and MiniLM dense vectors in Chroma, merged with RRF and re-ranked by a cross-encoder. A learned sparse model would be the natural third retriever if keyword-heavy questions still fail. The cheaper first step is fine-tuning MiniLM with <code>MultipleNegativesRankingLoss</code> on hospital (question, chunk) pairs with BM25-mined hard negatives.</div>
 
   <h3 id="ir-stack">The retrieval stack by corpus size</h3>
   <div class="diagram"><svg viewBox="0 0 900 170" role="img" aria-label="Four-layer retrieval stack">
