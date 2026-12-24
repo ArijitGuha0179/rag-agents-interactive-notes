@@ -9,6 +9,7 @@ Interactive notes on retrieval-augmented generation and LLM agents, built while 
 - 30 stages, from indexing and retrieval through hybrid search, evaluation, query translation, routing and agentic RAG (CRAG, Self-RAG, Adaptive RAG), to agents, LangGraph, memory, tools, multi-agent systems, control, security, observability, MCP/A2A, production RAG, cost and computer-use agents
 - Every stage ends with interview-prep questions, 5 scored multiple-choice questions, and a reading list of papers
 - An interview cheat-sheet (30 concepts), three system design drills, a study plan and a progress tracker (saved in your browser)
+- A highlighter: select any text and pick one of 4 colours, click a highlight to add a note or remove it, and open **🖍 Highlights** to see them all by stage, jump to one, or export them as Markdown (saved in your browser only)
 
 It's a static site (HTML, CSS, JavaScript), so you can also open `index.html` locally.
 
