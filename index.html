@@ -1264,8 +1264,279 @@ Return JSON: {"steps": [...], "score": float}"""</pre>
     <li><b>Version the eval set</b> and review it periodically: “qrels rot” as documents change and old gold answers become wrong.</li>
     <li><b>Store per-question traces</b>, so a user complaint can be matched to the eval case that should have caught it.</li>
   </ul>
-  <h4>If you rely on long context instead of retrieval: test the real usable length</h4>
-  <p>Advertised context ≠ usable context. <b>Needle-in-a-haystack</b> (hide one fact at varying depths and lengths) is nearly solved by frontier models, but <b>multi-fact and multi-hop</b> tasks (RULER, LongBench v2) degrade much earlier. Report two numbers for a model: the length where single-fact retrieval still passes, and the (much shorter) length where reasoning over several scattered facts still passes. Sweep depth (0, 25, 50, 75, 100 %), not only the middle, and measure time-to-first-token too: very long prompts take tens of seconds to process.</p>
+  <h3 id="niah">If you rely on long context: Needle in a Haystack (NIAH)</h3>
+  <p>A model that <i>accepts</i> 128k tokens doesn’t necessarily <i>use</i> 128k tokens. <b>Needle in a Haystack</b> is the standard first test of whether it can. You bury one specific fact (the <b>needle</b>) inside a large block of unrelated filler text (the <b>haystack</b>), ask the model a question only the needle answers, and score whether it gets it right. You repeat this across a <b>grid of context lengths × insertion depths</b>. Greg Kamradt popularised the test in 2023; it grew out of the earlier <b>passkey retrieval</b> test (“the pass key is 71432, remember it”, hidden in repeated filler).</p>
+  <div class="box analogy"><span class="bt">Analogy: a sentence slipped into a novel</span>
+    Someone types one sentence, “The vending machine on floor 3 takes only coins”, into page 212 of a 400-page novel and hands you the book. Later they ask, “Which vending machine takes only coins?” If you really read every page, you answer instantly. If you skimmed the middle, you miss it. NIAH asks the model this question with the sentence on every page and in books of every length.</div>
+
+  <h4>Step 1: build each test prompt</h4>
+  <div class="diagram"><svg viewBox="0 0 900 200" role="img" aria-label="A NIAH prompt: filler text with the needle inserted at 25% depth, followed by the question">
+    <text class="dg-s" x="20" y="22">one test case: context length 32k tokens, needle depth 25%</text>
+    <rect x="20" y="40" width="700" height="46" rx="6" class="dg-soft"/>
+    <text class="dg-s" x="110" y="68" text-anchor="middle">filler (essays, reports…)</text>
+    <text class="dg-s" x="470" y="68" text-anchor="middle">filler continues… (24k tokens)</text>
+    <rect x="190" y="34" width="14" height="58" rx="3" class="dg-hl2"/>
+    <line x1="197" y1="96" x2="197" y2="122" class="dg-a"/>
+    <rect x="60" y="126" width="330" height="44" rx="8" class="dg-hl2"/><text class="dg-t" x="225" y="146" text-anchor="middle">needle</text><text class="dg-s" x="225" y="162" text-anchor="middle">“The vending machine on floor 3 takes only coins.”</text>
+    <rect x="730" y="40" width="150" height="46" rx="6" class="dg-hl"/><text class="dg-t" x="805" y="60" text-anchor="middle">question</text><text class="dg-s" x="805" y="76" text-anchor="middle">“Which machine…?”</text>
+    <text class="dg-s" x="20" y="108">0%</text><text class="dg-s" x="720" y="108" text-anchor="end">100%</text>
+    <text class="dg-s" x="440" y="150">depth = where the needle sits: 0% = first sentence,</text>
+    <text class="dg-s" x="440" y="168">100% = just before the question. Insert at a sentence</text>
+    <text class="dg-s" x="440" y="186">boundary so the needle doesn’t cut a word in half.</text>
+  </svg></div>
+  <ol>
+    <li><b>Haystack:</b> long natural text that doesn’t contain the answer. The original used Paul Graham essays; your own domain documents give a more realistic test.</li>
+    <li><b>Needle:</b> one fact that is not in the haystack and not something the model could already know (an invented fact, so it can’t answer from memory).</li>
+    <li><b>Grid:</b> context lengths (for example 1k, 4k, 8k … 128k tokens) × depths (0%, 10% … 100%). For each cell, trim the haystack to the length, insert the needle at the depth, and append the question.</li>
+    <li><b>Score:</b> exact match or an LLM judge (the original used a 1–10 judge score). Run several needles or seeds per cell, because a single run is noisy.</li>
+  </ol>
+
+  <h4>Step 2: read the heatmap</h4>
+  <p>Every cell is one (length, depth) combination, coloured by accuracy. Read it column by column: a column that is green from top to bottom is a context length the model can fully use.</p>
+  <div class="diagram"><svg viewBox="0 0 900 380" role="img" aria-label="Illustrative needle-in-a-haystack heatmap: context length across, needle depth down">
+<text class="dg-s" x="175.0" y="20" text-anchor="middle">1k</text>
+<text class="dg-s" x="265.0" y="20" text-anchor="middle">4k</text>
+<text class="dg-s" x="355.0" y="20" text-anchor="middle">8k</text>
+<text class="dg-s" x="445.0" y="20" text-anchor="middle">16k</text>
+<text class="dg-s" x="535.0" y="20" text-anchor="middle">32k</text>
+<text class="dg-s" x="625.0" y="20" text-anchor="middle">64k</text>
+<text class="dg-s" x="715.0" y="20" text-anchor="middle">128k</text>
+<text class="dg-s" x="120" y="46" text-anchor="end">0%</text>
+<rect x="130" y="30" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="220" y="30" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="310" y="30" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="400" y="30" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="490" y="30" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="580" y="30" width="88" height="22" fill="#22a06b"><title>64k tokens, needle at 0% depth: 100% correct</title></rect>
+<rect x="670" y="30" width="88" height="22" fill="#22a06b"><title>128k tokens, needle at 0% depth: 100% correct</title></rect>
+<text class="dg-s" x="120" y="70" text-anchor="end">10%</text>
+<rect x="130" y="54" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 10% depth: 100% correct</title></rect>
+<rect x="220" y="54" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 10% depth: 100% correct</title></rect>
+<rect x="310" y="54" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 10% depth: 100% correct</title></rect>
+<rect x="400" y="54" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 10% depth: 100% correct</title></rect>
+<rect x="490" y="54" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 10% depth: 100% correct</title></rect>
+<rect x="580" y="54" width="88" height="22" fill="#22a06b"><title>64k tokens, needle at 10% depth: 95% correct</title></rect>
+<rect x="670" y="54" width="88" height="22" fill="#8bc34a"><title>128k tokens, needle at 10% depth: 85% correct</title></rect>
+<text x="714.0" y="70" text-anchor="middle" font-size="11" fill="#1d1f24">85</text>
+<text class="dg-s" x="120" y="94" text-anchor="end">20%</text>
+<rect x="130" y="78" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 20% depth: 100% correct</title></rect>
+<rect x="220" y="78" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 20% depth: 100% correct</title></rect>
+<rect x="310" y="78" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 20% depth: 100% correct</title></rect>
+<rect x="400" y="78" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 20% depth: 100% correct</title></rect>
+<rect x="490" y="78" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 20% depth: 100% correct</title></rect>
+<rect x="580" y="78" width="88" height="22" fill="#8bc34a"><title>64k tokens, needle at 20% depth: 85% correct</title></rect>
+<text x="624.0" y="94" text-anchor="middle" font-size="11" fill="#1d1f24">85</text>
+<rect x="670" y="78" width="88" height="22" fill="#f2c744"><title>128k tokens, needle at 20% depth: 71% correct</title></rect>
+<text x="714.0" y="94" text-anchor="middle" font-size="11" fill="#1d1f24">71</text>
+<text class="dg-s" x="120" y="118" text-anchor="end">30%</text>
+<rect x="130" y="102" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 30% depth: 100% correct</title></rect>
+<rect x="220" y="102" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 30% depth: 100% correct</title></rect>
+<rect x="310" y="102" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 30% depth: 100% correct</title></rect>
+<rect x="400" y="102" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 30% depth: 100% correct</title></rect>
+<rect x="490" y="102" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 30% depth: 100% correct</title></rect>
+<rect x="580" y="102" width="88" height="22" fill="#f2c744"><title>64k tokens, needle at 30% depth: 75% correct</title></rect>
+<text x="624.0" y="118" text-anchor="middle" font-size="11" fill="#1d1f24">75</text>
+<rect x="670" y="102" width="88" height="22" fill="#f08c3a"><title>128k tokens, needle at 30% depth: 56% correct</title></rect>
+<text x="714.0" y="118" text-anchor="middle" font-size="11" fill="#1d1f24">56</text>
+<text class="dg-s" x="120" y="142" text-anchor="end">40%</text>
+<rect x="130" y="126" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 40% depth: 100% correct</title></rect>
+<rect x="220" y="126" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 40% depth: 100% correct</title></rect>
+<rect x="310" y="126" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 40% depth: 100% correct</title></rect>
+<rect x="400" y="126" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 40% depth: 100% correct</title></rect>
+<rect x="490" y="126" width="88" height="22" fill="#8bc34a"><title>32k tokens, needle at 40% depth: 90% correct</title></rect>
+<text x="534.0" y="142" text-anchor="middle" font-size="11" fill="#1d1f24">90</text>
+<rect x="580" y="126" width="88" height="22" fill="#f2c744"><title>64k tokens, needle at 40% depth: 65% correct</title></rect>
+<text x="624.0" y="142" text-anchor="middle" font-size="11" fill="#1d1f24">65</text>
+<rect x="670" y="126" width="88" height="22" fill="#f08c3a"><title>128k tokens, needle at 40% depth: 44% correct</title></rect>
+<text x="714.0" y="142" text-anchor="middle" font-size="11" fill="#1d1f24">44</text>
+<text class="dg-s" x="120" y="166" text-anchor="end">50%</text>
+<rect x="130" y="150" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 50% depth: 100% correct</title></rect>
+<rect x="220" y="150" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 50% depth: 100% correct</title></rect>
+<rect x="310" y="150" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 50% depth: 100% correct</title></rect>
+<rect x="400" y="150" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 50% depth: 100% correct</title></rect>
+<rect x="490" y="150" width="88" height="22" fill="#8bc34a"><title>32k tokens, needle at 50% depth: 90% correct</title></rect>
+<text x="534.0" y="166" text-anchor="middle" font-size="11" fill="#1d1f24">90</text>
+<rect x="580" y="150" width="88" height="22" fill="#f08c3a"><title>64k tokens, needle at 50% depth: 55% correct</title></rect>
+<text x="624.0" y="166" text-anchor="middle" font-size="11" fill="#1d1f24">55</text>
+<rect x="670" y="150" width="88" height="22" fill="#d9483b"><title>128k tokens, needle at 50% depth: 30% correct</title></rect>
+<text x="714.0" y="166" text-anchor="middle" font-size="11" fill="#1d1f24">30</text>
+<text class="dg-s" x="120" y="190" text-anchor="end">60%</text>
+<rect x="130" y="174" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 60% depth: 100% correct</title></rect>
+<rect x="220" y="174" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 60% depth: 100% correct</title></rect>
+<rect x="310" y="174" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 60% depth: 100% correct</title></rect>
+<rect x="400" y="174" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 60% depth: 100% correct</title></rect>
+<rect x="490" y="174" width="88" height="22" fill="#8bc34a"><title>32k tokens, needle at 60% depth: 90% correct</title></rect>
+<text x="534.0" y="190" text-anchor="middle" font-size="11" fill="#1d1f24">90</text>
+<rect x="580" y="174" width="88" height="22" fill="#f2c744"><title>64k tokens, needle at 60% depth: 65% correct</title></rect>
+<text x="624.0" y="190" text-anchor="middle" font-size="11" fill="#1d1f24">65</text>
+<rect x="670" y="174" width="88" height="22" fill="#f08c3a"><title>128k tokens, needle at 60% depth: 44% correct</title></rect>
+<text x="714.0" y="190" text-anchor="middle" font-size="11" fill="#1d1f24">44</text>
+<text class="dg-s" x="120" y="214" text-anchor="end">70%</text>
+<rect x="130" y="198" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 70% depth: 100% correct</title></rect>
+<rect x="220" y="198" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 70% depth: 100% correct</title></rect>
+<rect x="310" y="198" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 70% depth: 100% correct</title></rect>
+<rect x="400" y="198" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 70% depth: 100% correct</title></rect>
+<rect x="490" y="198" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 70% depth: 100% correct</title></rect>
+<rect x="580" y="198" width="88" height="22" fill="#f2c744"><title>64k tokens, needle at 70% depth: 75% correct</title></rect>
+<text x="624.0" y="214" text-anchor="middle" font-size="11" fill="#1d1f24">75</text>
+<rect x="670" y="198" width="88" height="22" fill="#f08c3a"><title>128k tokens, needle at 70% depth: 56% correct</title></rect>
+<text x="714.0" y="214" text-anchor="middle" font-size="11" fill="#1d1f24">56</text>
+<text class="dg-s" x="120" y="238" text-anchor="end">80%</text>
+<rect x="130" y="222" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 80% depth: 100% correct</title></rect>
+<rect x="220" y="222" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 80% depth: 100% correct</title></rect>
+<rect x="310" y="222" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 80% depth: 100% correct</title></rect>
+<rect x="400" y="222" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 80% depth: 100% correct</title></rect>
+<rect x="490" y="222" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 80% depth: 100% correct</title></rect>
+<rect x="580" y="222" width="88" height="22" fill="#8bc34a"><title>64k tokens, needle at 80% depth: 85% correct</title></rect>
+<text x="624.0" y="238" text-anchor="middle" font-size="11" fill="#1d1f24">85</text>
+<rect x="670" y="222" width="88" height="22" fill="#f2c744"><title>128k tokens, needle at 80% depth: 71% correct</title></rect>
+<text x="714.0" y="238" text-anchor="middle" font-size="11" fill="#1d1f24">71</text>
+<text class="dg-s" x="120" y="262" text-anchor="end">90%</text>
+<rect x="130" y="246" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 90% depth: 100% correct</title></rect>
+<rect x="220" y="246" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 90% depth: 100% correct</title></rect>
+<rect x="310" y="246" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 90% depth: 100% correct</title></rect>
+<rect x="400" y="246" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 90% depth: 100% correct</title></rect>
+<rect x="490" y="246" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 90% depth: 100% correct</title></rect>
+<rect x="580" y="246" width="88" height="22" fill="#22a06b"><title>64k tokens, needle at 90% depth: 95% correct</title></rect>
+<rect x="670" y="246" width="88" height="22" fill="#8bc34a"><title>128k tokens, needle at 90% depth: 85% correct</title></rect>
+<text x="714.0" y="262" text-anchor="middle" font-size="11" fill="#1d1f24">85</text>
+<text class="dg-s" x="120" y="286" text-anchor="end">100%</text>
+<rect x="130" y="270" width="88" height="22" fill="#22a06b"><title>1k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="220" y="270" width="88" height="22" fill="#22a06b"><title>4k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="310" y="270" width="88" height="22" fill="#22a06b"><title>8k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="400" y="270" width="88" height="22" fill="#22a06b"><title>16k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="490" y="270" width="88" height="22" fill="#22a06b"><title>32k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="580" y="270" width="88" height="22" fill="#22a06b"><title>64k tokens, needle at 100% depth: 100% correct</title></rect>
+<rect x="670" y="270" width="88" height="22" fill="#22a06b"><title>128k tokens, needle at 100% depth: 100% correct</title></rect>
+<text class="dg-s" x="445.0" y="314" text-anchor="middle">context length (tokens) →</text>
+<text class="dg-s" x="24" y="162.0" transform="rotate(-90 24 162.0)" text-anchor="middle">needle depth ↓ (0% = start of the context)</text>
+<text class="dg-t" x="784" y="36">score</text>
+<rect x="784" y="48" width="18" height="18" fill="#22a06b"/><text class="dg-s" x="810" y="62">≥ 95%</text>
+<rect x="784" y="72" width="18" height="18" fill="#8bc34a"/><text class="dg-s" x="810" y="86">80–94%</text>
+<rect x="784" y="96" width="18" height="18" fill="#f2c744"/><text class="dg-s" x="810" y="110">60–79%</text>
+<rect x="784" y="120" width="18" height="18" fill="#f08c3a"/><text class="dg-s" x="810" y="134">40–59%</text>
+<rect x="784" y="144" width="18" height="18" fill="#d9483b"/><text class="dg-s" x="810" y="158">&lt; 40%</text>
+<text class="dg-s" x="784" y="190">Illustrative model.</text><text class="dg-s" x="784" y="208">Hover a cell for</text><text class="dg-s" x="784" y="226">its score.</text>
+<text class="dg-s" x="450" y="338" text-anchor="middle">Typical pattern: perfect at short lengths; failures appear first in the middle of the longest contexts. The start and the end hold up best.</text>
+</svg></div>
+  <ul>
+    <li><b>A green column</b>: the model finds a single fact anywhere in that length.</li>
+    <li><b>A red band in the middle</b>: the <a href="#howmany">lost-in-the-middle</a> effect. Attention favours the start (primacy) and the end (recency) of the prompt.</li>
+    <li><b>Red only at the far right</b>: the model’s usable length is shorter than its advertised window. Report the longest length that is still fully green.</li>
+  </ul>
+
+  <h4>What NIAH does <i>not</i> tell you</h4>
+  <p>Frontier models now score near 100% on the basic test, and a perfect heatmap is a weak claim. Three reasons:</p>
+  <ul>
+    <li><b>It’s mostly string matching.</b> The question repeats the needle’s words (“vending machine”, “coins”), so the model can find it by spotting matching words without understanding anything. <b>NoLiMa</b> (2025) rewrote needles so they share almost no words with the question (the question asks about a person in Dresden, the needle says they live next to the Semper Opera). Accuracy dropped sharply as the context grew, even for strong models.</li>
+    <li><b>The needle stands out.</b> A sentence about vending machines inside essays on start-ups is easy to spot because it doesn’t fit. Real evidence looks like everything around it.</li>
+    <li><b>One fact isn’t reasoning.</b> Real questions need several facts, combined.</li>
+  </ul>
+  <table>
+    <tr><th>Variant</th><th>What it adds</th><th>What it catches</th></tr>
+    <tr><td>Multi-needle</td><td>several facts at different depths, asked together</td><td>models that find one fact but drop others</td></tr>
+    <tr><td>RULER (2024)</td><td>distractor needles with similar keys, variable tracking (x = 5, y = x …), counting the most frequent words, QA</td><td>“effective” context far below the advertised window for most models</td></tr>
+    <tr><td>NoLiMa (2025)</td><td>needle and question share almost no words</td><td>reliance on literal matching</td></tr>
+    <tr><td>BABILong (2024)</td><td>multi-step reasoning facts spread through long text</td><td>reasoning over scattered evidence</td></tr>
+    <tr><td>LongBench v2</td><td>realistic long documents, code, dialogue</td><td>real-task performance</td></tr>
+  </table>
+  <p>Report two numbers for a model: the length where single-fact retrieval still passes, and the (much shorter) length where reasoning over several scattered facts still passes. Measure time-to-first-token too: a 100k-token prompt can take tens of seconds to process before the first word appears.</p>
+<pre class="code">def niah_grid(llm, haystack_sents, needle, question, answer,
+              lengths=(1_000, 4_000, 8_000, 16_000, 32_000), depths=range(0, 101, 10)):
+    results = {}
+    for L in lengths:
+        hay = take_tokens(haystack_sents, L)          # whole sentences up to ~L tokens
+        for d in depths:
+            i = round(len(hay) * d / 100)             # insert at a sentence boundary
+            ctx = " ".join(hay[:i] + [needle] + hay[i:])
+            reply = llm(f"{ctx}\n\nAnswer from the text above only.\nQ: {question}")
+            results[(L, d)] = answer.lower() in reply.lower()   # or an LLM judge
+    return results                                    # plot as a heatmap: L across, d down</pre>
+  <div class="inma">MediAssist sends only the top few re-ranked chunks, so it rarely depends on long context. A small NIAH run is still a useful check before raising k: use the hospital documents as the haystack, an invented fact (“the canteen accepts only UPI on Sundays”) as the needle, and a few lengths up to the Groq model’s window. Each cell is one LLM call, so keep the grid small on the free tier: 5 lengths × 5 depths = 25 calls.</div>
+
+  <h3 id="yarn">How models get long context: RoPE, Position Interpolation and YaRN</h3>
+  <p>NIAH measures how much context a model can use. <b>YaRN</b> (Peng et al., 2023) is one of the main techniques that make long contexts possible in the first place: it stretches a model trained on 4k tokens to 64k or 128k with a short fine-tune. Qwen and DeepSeek models use it to reach 128k. To see why it works, start with how these models encode position.</p>
+
+  <h4>Step 1: RoPE turns position into rotation</h4>
+  <p>Most open LLMs (Llama, Qwen, Mistral, DeepSeek) use <b>rotary position embeddings (RoPE)</b>. Each query and key vector is split into pairs of numbers, and each pair is treated as a little 2-D arrow. A token at position \(m\) has pair \(i\) rotated by an angle \(m\,\theta_i\), where</p>
+  $$\theta_i = b^{-2i/|D|},\qquad b = 10{,}000,\quad i = 0,1,\dots,\tfrac{|D|}{2}-1$$
+  <p>Because both the query and the key are rotated, their dot product depends only on the <b>difference</b> in angles, that is on the distance \(m-n\) between the two tokens. Each pair rotates at its own speed: pair 0 turns 1 radian per token, the last pair barely moves. The <b>wavelength</b> \(\lambda_i = 2\pi/\theta_i\) is how many tokens one full turn takes.</p>
+  <div class="box analogy"><span class="bt">Analogy: the hands of a clock</span>
+    A clock tells time with hands moving at different speeds. The second hand spins fast and tells nearby moments apart; the hour hand moves slowly and tells morning from evening. RoPE gives each token a “clock reading” with 64 hands (for a head size of 128). Fast pairs encode <b>fine, local</b> position (is this the next word or the one after?). Slow pairs encode <b>coarse, long-range</b> position (is this 100 or 3,000 tokens back?).</div>
+
+  <h4>Step 2: why going past the training length breaks</h4>
+  <p>Take Llama 2, trained on sequences of 4,096 tokens. During training the fast pairs complete hundreds of full turns, so the model has seen every possible angle on them. The slowest pairs have wavelengths longer than 4,096 tokens and never complete a single turn. Feed the model 32k tokens, and those slow pairs reach angles it has never seen. Attention scores on those dimensions become unpredictable, and quality collapses.</p>
+  <div class="diagram"><svg viewBox="0 0 900 260" role="img" aria-label="Three RoPE rotations: fast and medium ones have seen every angle during training; the slow one has seen only a small slice">
+<circle cx="150" cy="110" r="58" fill="var(--s4)" opacity=".28" stroke="var(--s4)" stroke-width="2"/>
+<line x1="150" y1="110" x2="188.3" y2="142.1" stroke="var(--ink)" stroke-width="3"/>
+<text class="dg-t" x="150" y="26" text-anchor="middle">pair 0 · fast</text><text class="dg-s" x="150" y="190" text-anchor="middle">wavelength ≈ 6 tokens</text><text class="dg-s" x="150" y="208" text-anchor="middle">652 full turns in 4k: every angle seen</text>
+<circle cx="450" cy="110" r="58" fill="var(--s4)" opacity=".28" stroke="var(--s4)" stroke-width="2"/>
+<line x1="450" y1="110" x2="488.3" y2="142.1" stroke="var(--ink)" stroke-width="3"/>
+<text class="dg-t" x="450" y="26" text-anchor="middle">pair 30 · medium</text><text class="dg-s" x="450" y="190" text-anchor="middle">wavelength ≈ 471 tokens</text><text class="dg-s" x="450" y="208" text-anchor="middle">8.7 full turns in 4k: every angle seen</text>
+<circle cx="750" cy="110" r="58" class="dg-soft"/>
+<path d="M750,110 L776.4,58.4 A58,58 0 1 1 715.3,156.4 Z" fill="var(--s12)" opacity=".30" stroke="var(--s12)" stroke-width="1.5"/>
+<path d="M750,110 L750.0,52.0 A58,58 0 0 1 776.4,58.4 Z" fill="var(--s4)" opacity=".45" stroke="var(--s4)" stroke-width="1.5"/>
+<line x1="750" y1="110" x2="720.0" y2="150.0" stroke="var(--ink)" stroke-width="3"/>
+<text class="dg-t" x="750" y="26" text-anchor="middle">pair 63 · slow</text><text class="dg-s" x="750" y="190" text-anchor="middle">wavelength ≈ 54,000 tokens</text><text class="dg-s" x="750" y="208" text-anchor="middle">only 0–27° seen in 4k training</text>
+<text class="dg-s" x="816" y="70" fill="var(--s4)">seen</text><text class="dg-s" x="816" y="118" fill="var(--s12)">at 32k: 217°,</text><text class="dg-s" x="816" y="134" fill="var(--s12)">never seen</text>
+<text class="dg-s" x="450" y="250" text-anchor="middle">Position m turns pair i by m × θᵢ. Running past the training length only produces new angles on the slow pairs: that is where the model breaks.</text>
+</svg></div>
+
+  <h4>Step 3: three ways to stretch the positions</h4>
+  <p>The fixes differ in which pairs they slow down. Let \(s\) be the stretch factor: target length ÷ training length (s = 16 takes 4k to 64k).</p>
+  <ul>
+    <li><b>Position Interpolation (PI, Chen et al., 2023)</b>: divide every position by \(s\), so position 64,000 looks like position 4,000. No angle is ever new. The cost: the fast pairs are slowed 16× too, so neighbouring tokens become nearly indistinguishable. It’s like re-labelling a 1-metre ruler as 16 metres: nothing runs off the end, but the millimetre ticks are now too close to tell apart.</li>
+    <li><b>NTK-aware scaling</b> (2023, from the open-source community): raise the base \(b\) instead. The fast pairs barely change and the slowest pairs are slowed by about \(s\), with a smooth curve in between. Better than PI without fine-tuning, but the middle pairs are a compromise, and some get stretched slightly too little.</li>
+    <li><b>YaRN (“NTK-by-parts” + temperature)</b>: decide per pair, by counting how many full turns it makes within the training length, \(r_i = L_{\text{train}}/\lambda_i\).
+      <ul>
+        <li>\(r_i &gt; \beta\) (32 turns or more): the model has seen every angle many times. <b>Leave it alone.</b></li>
+        <li>\(r_i &lt; \alpha\) (less than 1 turn): new angles would appear. <b>Interpolate fully</b> (divide by \(s\), like PI).</li>
+        <li>In between: blend the two with a linear <b>ramp</b>.</li>
+      </ul>
+    </li>
+  </ul>
+  <div class="diagram"><svg viewBox="0 0 900 290" role="img" aria-label="How much each RoPE dimension pair is slowed down under PI, NTK-aware scaling and YaRN">
+<line x1="90" y1="210" x2="566.2" y2="210" class="dg-a"/><line x1="90" y1="210" x2="90" y2="28" class="dg-a"/>
+<text class="dg-s" x="84" y="44" text-anchor="end">1 (unchanged)</text><text class="dg-s" x="84" y="203.375" text-anchor="end">1/s</text>
+<text class="dg-s" x="20" y="22">speed of each rotation (new ÷ original)</text>
+<text class="dg-s" x="90.0" y="228" text-anchor="middle">pair 0</text>
+<text class="dg-s" x="245.4" y="228" text-anchor="middle">21</text>
+<text class="dg-s" x="423.0" y="228" text-anchor="middle">45</text>
+<text class="dg-s" x="556.2" y="228" text-anchor="middle">63</text>
+<text class="dg-s" x="326.8" y="248" text-anchor="middle">RoPE dimension pair: fast rotations (left) → slow rotations (right)</text>
+<rect x="90.0" y="30" width="155.4" height="180" fill="var(--s4)" opacity=".07"/><rect x="430.40000000000003" y="30" width="125.80000000000001" height="180" fill="var(--s12)" opacity=".07"/>
+<line x1="90.0" y1="199.375" x2="556.2" y2="199.375" stroke="var(--s12)" stroke-width="2.4" stroke-dasharray="7 5"/>
+<polyline points="90.0,40.0 97.4,47.3 104.8,54.3 112.2,61.0 119.6,67.4 127.0,73.6 134.4,79.5 141.8,85.1 149.2,90.5 156.6,95.6 164.0,100.5 171.4,105.2 178.8,109.7 186.2,114.1 193.6,118.2 201.0,122.1 208.4,125.9 215.8,129.5 223.2,133.0 230.6,136.3 238.0,139.5 245.4,142.5 252.8,145.4 260.2,148.2 267.6,150.9 275.0,153.4 282.4,155.9 289.8,158.2 297.2,160.4 304.6,162.6 312.0,164.6 319.4,166.6 326.8,168.4 334.2,170.2 341.6,171.9 349.0,173.6 356.4,175.1 363.8,176.6 371.2,178.1 378.6,179.4 386.0,180.8 393.4,182.0 400.8,183.2 408.2,184.4 415.6,185.5 423.0,186.5 430.4,187.5 437.8,188.5 445.2,189.4 452.6,190.3 460.0,191.2 467.4,192.0 474.8,192.8 482.2,193.5 489.6,194.2 497.0,194.9 504.4,195.5 511.8,196.2 519.2,196.8 526.6,197.3 534.0,197.9 541.4,198.4 548.8,198.9 556.2,199.4" fill="none" stroke="var(--s1)" stroke-width="2.2" stroke-dasharray="2 4"/>
+<polyline points="90.0,40.0 97.4,40.0 104.8,40.0 112.2,40.0 119.6,40.0 127.0,40.0 134.4,40.0 141.8,40.0 149.2,40.0 156.6,40.0 164.0,40.0 171.4,40.0 178.8,40.0 186.2,40.0 193.6,40.0 201.0,40.0 208.4,40.0 215.8,40.0 223.2,40.0 230.6,40.0 238.0,40.0 245.4,41.3 252.8,63.2 260.2,82.1 267.6,98.5 275.0,112.7 282.4,125.0 289.8,135.7 297.2,144.9 304.6,152.9 312.0,159.8 319.4,165.8 326.8,171.0 334.2,175.5 341.6,179.4 349.0,182.8 356.4,185.7 363.8,188.2 371.2,190.4 378.6,192.3 386.0,193.9 393.4,195.3 400.8,196.6 408.2,197.6 415.6,198.6 423.0,199.4 430.4,199.4 437.8,199.4 445.2,199.4 452.6,199.4 460.0,199.4 467.4,199.4 474.8,199.4 482.2,199.4 489.6,199.4 497.0,199.4 504.4,199.4 511.8,199.4 519.2,199.4 526.6,199.4 534.0,199.4 541.4,199.4 548.8,199.4 556.2,199.4" fill="none" stroke="var(--s4)" stroke-width="3"/>
+<line x1="586.2" y1="60" x2="620.2" y2="60" stroke="var(--s12)" stroke-width="2.6" stroke-dasharray="7 5"/><text class="dg-t" x="628.2" y="65">PI</text><text class="dg-s" x="628.2" y="82">every pair slowed by s</text>
+<line x1="586.2" y1="112" x2="620.2" y2="112" stroke="var(--s1)" stroke-width="2.6" stroke-dasharray="2 4"/><text class="dg-t" x="628.2" y="117">NTK-aware</text><text class="dg-s" x="628.2" y="134">smooth: fast ≈ kept, slow ≈ 1/s</text>
+<line x1="586.2" y1="164" x2="620.2" y2="164" stroke="var(--s4)" stroke-width="2.6" /><text class="dg-t" x="628.2" y="169">YaRN</text><text class="dg-s" x="628.2" y="186">keep · ramp · interpolate</text>
+<text class="dg-s" x="196" y="66" text-anchor="middle">YaRN: untouched</text><text class="dg-s" x="334.2" y="66" text-anchor="middle">ramp</text><text class="dg-s" x="493.30000000000007" y="66" text-anchor="middle">fully interpolated</text>
+<text class="dg-s" x="450" y="282" text-anchor="middle">Llama 2 (head size 128 → 64 pairs, trained at 4,096 tokens), stretched s = 16× to 64k. YaRN boundaries: α = 1 and β = 32 full turns.</text>
+</svg></div>
+  <p>With Llama 2’s numbers: pairs 0–20 make 32+ turns in 4,096 tokens and stay untouched, pairs 21–45 are on the ramp, and pairs 46–63 (wavelengths above 4,096) are fully interpolated. Fine local resolution is kept, and no slow pair ever produces an unseen angle.</p>
+  $$\theta_i' = \Big(1-\gamma(r_i)\Big)\frac{\theta_i}{s} + \gamma(r_i)\,\theta_i,\qquad \gamma(r)=\begin{cases}0 & r&lt;\alpha\\ \frac{r-\alpha}{\beta-\alpha} & \alpha\le r\le\beta\\ 1 & r&gt;\beta\end{cases}$$
+  <div class="box analogy"><span class="bt">Analogy: turning a 12-hour clock into a 24-hour one</span>
+    PI slows <i>every</i> hand by 2, so the second hand now ticks every 2 seconds and you can’t tell adjacent seconds apart. YaRN leaves the second and minute hands alone (they already go round many times a day, so every position is familiar) and slows <b>only the hour hand</b>, the one that would otherwise point somewhere it has never pointed.</div>
+
+  <h4>Step 4: the temperature fix</h4>
+  <p>Over a longer context each query attends over many more keys, so the softmax spreads thinner and attention gets “blurry” (its entropy rises). YaRN sharpens it by scaling the attention logits:</p>
+  $$\text{softmax}\!\Big(\frac{\mathbf q_m^\top \mathbf k_n}{t\sqrt{|D|}}\Big),\qquad \sqrt{1/t} = 0.1\,\ln s + 1$$
+  <p>For s = 16, \(\sqrt{1/t}\approx1.28\), so the logits are multiplied by about 1.63. In practice queries and keys are each scaled by 1.28, so the change costs nothing at inference.</p>
+
+  <h4>What it costs, and how it’s checked</h4>
+  <ul>
+    <li><b>Training:</b> a short fine-tune at the longer length. The paper reports about 10× fewer tokens and 2.5× fewer steps than earlier methods. Llama 2 was extended to 64k and 128k with about 400 steps.</li>
+    <li><b>Without fine-tuning</b>, “dynamic” YaRN raises s gradually as the input grows past the trained length, which works reasonably at inference only.</li>
+    <li><b>Checking it:</b> perplexity on long documents, then passkey retrieval or NIAH at the new length. This is where the two halves of this section meet: YaRN <i>makes</i> the window longer, and NIAH and RULER check how much of it is <i>usable</i>.</li>
+  </ul>
+  <table>
+    <tr><th>Method</th><th>Fast pairs (local detail)</th><th>Slow pairs (long range)</th><th>Fine-tune needed</th></tr>
+    <tr><td>Do nothing (extrapolate)</td><td>kept</td><td>unseen angles → breaks</td><td>—</td></tr>
+    <tr><td>Position Interpolation</td><td>slowed by s → blurred</td><td>safe</td><td>yes (~1,000 steps)</td></tr>
+    <tr><td>NTK-aware</td><td>≈ kept</td><td>≈ safe</td><td>optional</td></tr>
+    <tr><td>YaRN</td><td>kept exactly</td><td>safe, plus temperature fix</td><td>short (~400 steps)</td></tr>
+  </table>
   <div class="inma">Your eval already has the right shape: labelled retrieval metrics (hit/MRR/MAP) per retriever version, RAGAS for answers, and an agent eval with resume. Missing pieces worth adding: judge calibration on ~50 hand-labelled answers, per-slice reporting (exact-term vs paraphrase vs multi-part), and a 20-question smoke set you can run in CI without hitting rate limits.</div>
 </div>
 
@@ -1304,6 +1575,11 @@ Return JSON: {"steps": [...], "score": float}"""</pre>
   <details class="deep"><summary><span class="qtype debug">debug</span>After upgrading the judge model, every faithfulness score rose by 6 points. Did the system get better?</summary><div>
     Not necessarily: the instrument changed. Re-score a frozen set of old outputs with both judges; if old outputs also gain 6 points, it’s judge drift. Fix: freeze judge model + version + prompt per eval series; when you must switch, re-baseline everything with the new judge and re-check calibration against human labels.</div></details>
 
+  <details class="deep"><summary><span class="qtype debug">debug</span>A model scores 100% on needle-in-a-haystack at 128k, but users say it misses facts in long contracts. How do you explain and test this?</summary><div>
+    Basic NIAH mostly tests literal matching of one out-of-place sentence: the question repeats the needle’s words, so the model can match words without understanding. Contracts need facts phrased differently from the question, often several combined, among similar-looking clauses. Test with (1) needles that share no words with the question (NoLiMa-style), (2) distractor needles with similar keys and multi-needle questions (RULER), (3) a grid built from real contracts as the haystack, swept over depth. Report the length where these still pass; it is usually far below 128k. Fixes: retrieve the relevant clauses instead of sending the whole contract, put key evidence at the start or end, or keep prompts under the length that passed.</div></details>
+  <details class="deep"><summary><span class="qtype why">why / compare</span>Why does YaRN keep the high-frequency RoPE dimensions unchanged while Position Interpolation scales all of them?</summary><div>
+    A RoPE pair is safe to leave alone if it already made many full rotations within the training length: every angle it can produce has been seen. That is true for the fast (high-frequency) pairs, which also carry fine local position. Scaling them, as PI does, makes neighbouring tokens look alike and hurts local detail. Only the slow pairs, whose wavelength exceeds the training length, would produce unseen angles, so YaRN interpolates just those, ramps the ones in between (by the number of rotations r: untouched above β = 32, fully interpolated below α = 1), and adds a softmax temperature (√(1/t) = 0.1 ln s + 1) because attention over more tokens gets flatter. Result: a 4k model reaches 64k–128k with a few hundred fine-tuning steps.</div></details>
+
   <div class="quiz"><span class="qt">Evaluation · interview MCQs</span>
     <div class="qblock" data-ans="2"><div class="q">Which RAGAS metric requires a reference (gold) answer?</div>
       <button class="opt">Faithfulness</button>
@@ -1335,6 +1611,18 @@ Return JSON: {"steps": [...], "score": float}"""</pre>
       <button class="opt">An overall average can hide a class that always fails, and different fixes help different classes</button>
       <button class="opt">Slicing reduces judge cost</button>
       <div class="expl"><b>C.</b> Aggregates hide systematic failures. <span class="why-wrong">A: slicing doesn’t change the overall mean. B: not required. D: same number of judge calls.</span></div></div>
+    <div class="qblock" data-ans="1"><div class="q">On a needle-in-a-haystack heatmap, a model is fully green up to 32k but red at 50% depth for 64k and 128k. What is the honest claim?</div>
+      <button class="opt">It handles 128k, since the start and end still pass</button>
+      <button class="opt">Its usable single-fact length is about 32k; beyond that it loses facts in the middle</button>
+      <button class="opt">It handles 128k for reasoning but not retrieval</button>
+      <button class="opt">The haystack was too easy</button>
+      <div class="expl"><b>B.</b> Report the longest fully green length; the mid-depth failures are the lost-in-the-middle effect. <span class="why-wrong">A: users can’t choose where facts land. C: reasoning usually fails earlier than retrieval. D: an easy haystack would make it look better, not worse.</span></div></div>
+    <div class="qblock" data-ans="3"><div class="q">In YaRN, which RoPE dimension pairs are interpolated (slowed down by the stretch factor s)?</div>
+      <button class="opt">All of them equally, as in Position Interpolation</button>
+      <button class="opt">Only the fastest pairs, because they change the most</button>
+      <button class="opt">None; YaRN only changes the softmax temperature</button>
+      <button class="opt">The slow pairs that complete less than one rotation in the training length, with a ramp for the middle ones</button>
+      <div class="expl"><b>D.</b> Only those pairs would produce angles never seen in training. <span class="why-wrong">A: that’s PI, which blurs local position. B: fast pairs have seen every angle, so YaRN keeps them. C: the temperature is an extra fix on top of NTK-by-parts interpolation.</span></div></div>
   </div>
 </div>
 <div class="papers"><span class="pt">Papers to read</span><ul>
@@ -1343,6 +1631,11 @@ Return JSON: {"steps": [...], "score": float}"""</pre>
   <li><a href="https://arxiv.org/abs/2306.05685">Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena</a> (Zheng et al., 2023) — judge biases and agreement with humans. <span class="pri must">must-read</span></li>
   <li><a href="https://arxiv.org/abs/2311.09476">ARES: An Automated Evaluation Framework for Retrieval-Augmented Generation Systems</a> (Saad-Falcon et al., 2023) — trained judges + confidence intervals. <span class="pri good">good-to-know</span></li>
   <li><a href="https://arxiv.org/abs/2404.06654">RULER: What’s the Real Context Size of Your Long-Context Language Models?</a> (Hsieh et al., 2024). <span class="pri good">good-to-know</span></li>
+  <li><a href="https://github.com/gkamradt/needle-in-a-haystack">needle-in-a-haystack</a> (Kamradt, 2023) — the original NIAH code and heatmaps. <span class="pri good">good-to-know</span></li>
+  <li><a href="https://arxiv.org/abs/2502.05167">NoLiMa: Long-Context Evaluation Beyond Literal Matching</a> (Modarressi et al., 2025) — needles without word overlap. <span class="pri good">good-to-know</span></li>
+  <li><a href="https://arxiv.org/abs/2309.00071">YaRN: Efficient Context Window Extension of Large Language Models</a> (Peng et al., 2023). <span class="pri must">must-read</span></li>
+  <li><a href="https://arxiv.org/abs/2306.15595">Extending Context Window of Large Language Models via Positional Interpolation</a> (Chen et al., 2023) — PI, the baseline YaRN improves on. <span class="pri good">good-to-know</span></li>
+  <li><a href="https://arxiv.org/abs/2104.09864">RoFormer: Enhanced Transformer with Rotary Position Embedding</a> (Su et al., 2021) — RoPE. <span class="pri good">good-to-know</span></li>
 </ul></div>
 
 </section>
